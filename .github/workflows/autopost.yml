@@ -1,0 +1,78 @@
+name: HypeCrypto — срочные новости и BTC
+
+on:
+  # Poll every 5 minutes, 24/7. These are checks, NOT automatic publications.
+  # GitHub can delay or drop scheduled runs; not suitable for guaranteed instant alerts.
+  schedule:
+    - cron: '2/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Пробный запуск без публикации (OpenAI API тарифицируется)'
+        type: boolean
+        default: true
+      text_only_test:
+        description: 'Тест без генерации изображения (только при dry_run=true)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: hypecrypto-autopost
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+      - name: Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Prepare or publish
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHANNEL: '@hypecrypto_ru'
+          OPENAI_MODEL: 'gpt-6.1-terra'
+          IMAGE_MODEL: 'gpt-image-2.6-flare'
+          IMAGE_QUALITY: 'low'
+          TEXT_ONLY_TEST: ${{ github.event_name == 'workflow_dispatch' && inputs.text_only_test && 'true' || 'false' }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && 'true' || 'false' }}
+        run: |
+          if [ "$DRY_RUN" = 'true' ]; then
+            if [ "$TEXT_ONLY_TEST" = 'true' ]; then
+              python bot.py --dry-run --text-only-test
+            else
+              python bot.py --dry-run
+            fi
+          else
+            python bot.py
+          fi
+      - name: Save preview (manual dry run)
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && !inputs.text_only_test }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypecrypto-preview
+          path: preview/
+          if-no-files-found: warn
+          retention-days: 3
+      - name: Save posted news history
+        if: ${{ always() && !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
+        run: |
+          git config user.name 'hypecrypto-bot'
+          git config user.email 'hypecrypto-bot@users.noreply.github.com'
+          git add data/posted.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Track posted HypeCrypto news [skip ci]'
+            git push
+          fi

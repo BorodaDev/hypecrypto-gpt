@@ -1,0 +1,79 @@
+name: HypeCrypto — безопасный тест GPT и картинки
+
+# Ручной тест. Не запускается по расписанию и не отправляет сообщения в Telegram.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Получить файлы репозитория
+        uses: actions/checkout@v4
+
+      - name: Подготовить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Установить зависимости
+        run: python -m pip install -r requirements.txt
+
+      - name: Проверить GPT и создание картинки (БЕЗ отправки в Telegram)
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: gpt-6.1-terra
+          IMAGE_MODEL: gpt-image-2.6-flare
+          IMAGE_QUALITY: low
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import bot
+
+          key = os.environ.get('OPENAI_API_KEY')
+          if not key:
+              raise RuntimeError('Не найден OPENAI_API_KEY в GitHub Secrets')
+
+          example = {
+              'source': 'Демонстрационный сценарий — вымышленный',
+              'published': bot.NOW.isoformat(),
+              'title': 'ТЕСТ: вымышленная сеть DemoChain объявила об обновлении комиссий',
+              'summary': (
+                  'Это полностью вымышленное событие, созданное для безопасного тестирования. '
+                  'В условной блокчейн-сети DemoChain разработчики якобы представили '
+                  'обновлённый механизм расчёта комиссий для операций в тестовой сети. '
+                  'В рамках сценария изменения затрагивают только тестовую среду, '
+                  'не реальные пользовательские средства. '
+                  'Никаких реальных сообщений компаний или рыночных данных здесь нет. '
+                  'Не используйте эту заметку как настоящую новость.'
+              ),
+          }
+
+          print('Генерируем демонстрационный русский текст через GPT...')
+          message = bot.generate_post(example, key)
+          print('Генерируем демонстрационную картинку через OpenAI Image API...')
+          picture = bot.generate_image(example, message, key)
+
+          folder = Path('preview')
+          folder.mkdir(exist_ok=True)
+          (folder / 'post.txt').write_text(
+              '🧪 ТОЛЬКО ТЕСТ — ВЫМЫШЛЕННОЕ СОБЫТИЕ. НЕ ПУБЛИКОВАТЬ.\n\n'
+              + message + '\n', encoding='utf-8'
+          )
+          (folder / 'image.jpg').write_bytes(picture)
+          print('✅ Тест прошёл. В Telegram ничего не отправлено.')
+          print('Предпросмотр: Artifacts → hypecrypto-demo-preview')
+          PY
+
+      - name: Сохранить результат для скачивания
+        uses: actions/upload-artifact@v4
+        with:
+          name: hypecrypto-demo-preview
+          path: preview/
+          if-no-files-found: error
+          retention-days: 3

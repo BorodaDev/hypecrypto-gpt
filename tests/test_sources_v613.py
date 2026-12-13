@@ -27,7 +27,7 @@ class SourceAndRankingTests(unittest.TestCase):
                             summary='Bitcoin Ethereum SEC ETF hacked exploit, everyone is excited.',uid='vanity')
         with self.assertLogs(level='INFO') as logs:
             self.assertIsNone(bot.choose_news([vanity], []))
-        self.assertIn('no_concrete_action_in_headline=1', ' '.join(logs.output))
+        self.assertIn('no_concrete_event_evidence=1', ' '.join(logs.output))
 
     def test_factual_event_kept(self):
         event = self.story('SEC approves Bitcoin ETF after final regulator decision', uid='event')

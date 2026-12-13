@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HypeCrypto v6.1: urgent RSS headlines bypass routine cooldown, with a hard daily limit."""
+"""HypeCrypto v6.1.1: reject generic roundups before editorial priority scoring."""
 
 import argparse
 import base64
@@ -35,7 +35,7 @@ IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "low")
 IMAGE_SIZE = "1024x1024"
 MAX_IMAGE_BYTES = 9_000_000  # Telegram photo upload limit is 10 MB
 CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@hypecrypto_ru")
-USER_AGENT = "HypeCryptoNewsBot/6.1 (+https://t.me/hypecrypto_ru)"
+USER_AGENT = "HypeCryptoNewsBot/6.1.1 (+https://t.me/hypecrypto_ru)"
 NOW = datetime.now(timezone.utc)
 MAX_AGE = timedelta(hours=12)  # Maximum RSS intake window; final age/importance gate below
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -228,6 +228,37 @@ def matches_phrase(text, phrase):
     return bool(re.search(r"(?<!\w)" + re.escape(tokens).replace(r"\ ", r"\s+") + r"(?!\w)", text)) if tokens else False
 
 
+# Headline-only rule: roundups may mention many high-scoring keywords in their
+# descriptions while containing no individual, verifiable breaking event.
+# Intentionally conservative: it rejects known roundup headline formats rather
+# than inventing a "newsworthiness" score from a vague summary.
+GENERIC_ROUNDUP_PHRASES = (
+    "here s what happened in crypto", "what happened in crypto today",
+    "here is what happened in crypto", "what happened in bitcoin today",
+    "crypto news today", "crypto today", "crypto market today",
+    "crypto daily", "crypto weekly", "crypto roundup", "crypto round up",
+    "crypto market wrap", "crypto news roundup", "crypto news round up",
+    "crypto week in review", "week in crypto", "crypto digest",
+    "daily recap", "weekly recap", "daily briefing",
+    "market wrap", "market roundup", "top crypto stories", "top stories today",
+    "everything you need to know about crypto today",
+    "главные новости крипты", "главные новости криптовалют",
+    "главные события дня", "криптовалюты за день", "итоги дня",
+    "итоги недели", "дайджест криптовалют", "крипто дайджест",
+    "обзор событий дня", "что произошло в крипте сегодня",
+)
+
+
+def is_generic_roundup(item):
+    """Reject generic digest headlines regardless of high summary keyword scores.
+
+    This is deliberately based on the headline, not the article summary, so a
+    specific event remains eligible even when its description has a recap link.
+    """
+    title = normalized(item.get("title", ""))
+    return any(matches_phrase(title, phrase) for phrase in GENERIC_ROUNDUP_PHRASES)
+
+
 def news_score(item):
     """Simple, auditable editorial *heuristic*, not fact-checking or a newsworthiness guarantee."""
     title, summary = normalized(item["title"]), normalized(item["summary"])
@@ -279,6 +310,8 @@ def is_breaking_rss(item, score=None, age=None):
         score = news_score(item)
     if score < BREAKING_RSS_MIN_SCORE:
         return False
+    if is_generic_roundup(item):
+        return False
     title = normalized(item.get("title", ""))
     if any(matches_phrase(title, phrase) for phrase in BREAKING_SPECULATION):
         return False
@@ -311,6 +344,9 @@ def choose_news(news, history):
             continue
         if item.get("id") in used_urls or any(topic_similar(item["title"], title) for title in titles):
             stats["already_posted_or_similar"] += 1
+            continue
+        if is_generic_roundup(item):
+            stats["generic_roundup_no_concrete_event"] += 1
             continue
         score = news_score(item)
         if score == -100:

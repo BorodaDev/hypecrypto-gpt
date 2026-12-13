@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HypeCrypto v6: event-driven crypto headlines + BTC volatility -> illustrated posts."""
+"""HypeCrypto v6.1: urgent RSS headlines bypass routine cooldown, with a hard daily limit."""
 
 import argparse
 import base64
@@ -35,7 +35,7 @@ IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "low")
 IMAGE_SIZE = "1024x1024"
 MAX_IMAGE_BYTES = 9_000_000  # Telegram photo upload limit is 10 MB
 CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@hypecrypto_ru")
-USER_AGENT = "HypeCryptoNewsBot/6.0 (+https://t.me/hypecrypto_ru)"
+USER_AGENT = "HypeCryptoNewsBot/6.1 (+https://t.me/hypecrypto_ru)"
 NOW = datetime.now(timezone.utc)
 MAX_AGE = timedelta(hours=12)  # Maximum RSS intake window; final age/importance gate below
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -43,8 +43,27 @@ MAX_POSTS_PER_MOSCOW_DAY = 3
 # Demonstration thresholds, not recommendations or predictive signals.
 BTC_15M_MOVE_PCT = float(os.getenv("BTC_15M_MOVE_PCT", "2.0"))
 BTC_60M_MOVE_PCT = float(os.getenv("BTC_60M_MOVE_PCT", "3.5"))
+# Backward-compatible suppression only for old market entries without direction data.
 MARKET_COOLDOWN = timedelta(hours=4)
-NEWS_COOLDOWN = timedelta(hours=4)
+# Do not repeatedly announce the SAME direction of one price shock. Reversals can alert immediately.
+MARKET_SAME_DIRECTION_DUPLICATE_WINDOW = timedelta(minutes=90)
+# Regular articles: at least 2.5 hours after ANY published post.
+# Important breaking RSS headlines bypass this interval, but not the daily cap or deduplication.
+NEWS_COOLDOWN = timedelta(minutes=150)
+BREAKING_RSS_MAX_AGE = timedelta(minutes=90)
+BREAKING_RSS_MIN_SCORE = 9
+BREAKING_TITLE_EVENTS = (
+    "hacked", "breached", "drained", "attack", "outage", "halted", "suspended",
+    "depeg", "depegged", "crash", "crashes", "crashed", "plunge", "plunges", "plunged",
+    "liquidations", "liquidated", "approved", "approves", "rejected", "rejects",
+    "banned", "bankruptcy", "insolvency", "взлом", "атакован", "остановил", "обвал",
+    "одобрил", "запретил",
+)
+BREAKING_SPECULATION = (
+    "could", "might", "may", "rumor", "rumour", "speculation", "potential",
+    "predicted", "expects", "expected", "considering", "reportedly",
+    "возможно", "слухи", "прогноз", "может", "ожидается",
+)
 # Single effective maximum: avoid contradictory three-hour gates from v5.
 NEWS_MAX_AGE = MAX_AGE
 NEWS_MIN_SCORE = 5
@@ -181,14 +200,26 @@ def last_type_within(history, post_type, cooldown):
                for item in history)
 
 
-def can_publish_routine(history):
+def last_published_within(history, cooldown):
+    """Regular posts wait after any successfully published item, including BTC alerts."""
+    return any(item.get("type", "rss") not in ("attempt", None) and
+               timedelta(0) <= NOW - time_of(item) < cooldown for item in history)
+
+
+def routine_block_reason(history):
+    """Return a readable reason instead of silently losing an interesting headline."""
     today = NOW.astimezone(MOSCOW)
-    # First two slots are for strong headlines; the last is protected for an urgent alert.
     if posts_today(history) >= MAX_POSTS_PER_MOSCOW_DAY:
-        return False
+        return "дневной лимит 3 поста"
     if today.hour < RESERVED_SLOT_RELEASE_HOUR and posts_today(history) >= 2:
-        return False
-    return not last_type_within(history, "rss", NEWS_COOLDOWN)
+        return "последнее место до 20:00 МСК зарезервировано для срочных событий"
+    if last_published_within(history, NEWS_COOLDOWN):
+        return "пауза 150 минут после последней публикации"
+    return None
+
+
+def can_publish_routine(history):
+    return routine_block_reason(history) is None
 
 
 def matches_phrase(text, phrase):
@@ -229,16 +260,44 @@ def required_news_score(age):
     return None
 
 
+def is_breaking_rss(item, score=None, age=None):
+    """Conservative title-based urgency gate; this is editorial triage, NOT fact checking.
+
+    Breaking requires recent publication, important crypto context, a decisive event in
+    the HEADLINE, and no speculative phrasing in the headline. Mere high scores from
+    summary keywords are insufficient. This should not treat older follow-up stories
+    as breaking alerts.
+    """
+    if age is None:
+        try:
+            age = NOW - datetime.fromisoformat(item["published"])
+        except (ValueError, KeyError, TypeError):
+            return False
+    if not (timedelta(0) <= age <= BREAKING_RSS_MAX_AGE):
+        return False
+    if score is None:
+        score = news_score(item)
+    if score < BREAKING_RSS_MIN_SCORE:
+        return False
+    title = normalized(item.get("title", ""))
+    if any(matches_phrase(title, phrase) for phrase in BREAKING_SPECULATION):
+        return False
+    return any(matches_phrase(title, phrase) for phrase in BREAKING_TITLE_EVENTS)
+
+
 def choose_news(news, history):
-    """Rank strong stories with a preference for newer news; log every exclusion."""
-    if not can_publish_routine(history):
-        logging.info("RSS публикация заблокирована: лимит/резерв срочного поста/пауза после RSS; "
-                     "сегодня=%d из %d", posts_today(history), MAX_POSTS_PER_MOSCOW_DAY)
+    """Always evaluate real breaking RSS before routine cooldown; daily cap remains hard."""
+    if posts_today(history) >= MAX_POSTS_PER_MOSCOW_DAY:
+        logging.info("RSS заблокирован: дневной лимит %d поста", MAX_POSTS_PER_MOSCOW_DAY)
         return None
     used_urls = {item.get("id") for item in history}
-    titles = [item.get("title", "") for item in history[-200:] if item.get("type") != "attempt"]
+    # Failed or uncertain previous attempts count for 90 minutes as potential duplicates.
+    titles = [item.get("title", "") for item in history[-200:]
+              if item.get("type") != "attempt" or
+              timedelta(0) <= NOW - time_of(item) < timedelta(minutes=90)]
     stats = Counter()
-    choices = []
+    breaking_choices = []
+    routine_choices = []
     for item in news:
         stats["examined"] += 1
         try:
@@ -260,21 +319,35 @@ def choose_news(news, history):
         if score < minimum:
             stats["below_age_adjusted_score"] += 1
             continue
-        # Freshness matters: rank by strength with a time penalty, not purely RSS order.
         age_hours = max(0.0, age.total_seconds() / 3600)
         rank = score - age_hours * 1.5 + (3 if age <= timedelta(minutes=45) else 0)
-        choices.append((rank, score, -age.total_seconds(), item))
-        stats["accepted"] += 1
+        candidate = (rank, score, -age.total_seconds(), item)
+        if is_breaking_rss(item, score, age):
+            breaking_choices.append(candidate)
+            stats["breaking_qualified"] += 1
+        else:
+            routine_choices.append(candidate)
+            stats["routine_qualified"] += 1
     logging.info("Фильтр RSS: %s", ", ".join(f"{k}={v}" for k, v in sorted(stats.items())))
-    if not choices:
-        return None
-    best = max(choices, key=lambda x: (x[0], x[1], x[2]))
-    _, score, _, item = best
+    if breaking_choices:
+        chosen = max(breaking_choices, key=lambda x: (x[0], x[1], x[2]))
+        mode = "BREAKING RSS (без обычной паузы)"
+    else:
+        block = routine_block_reason(history)
+        if block:
+            logging.info("Обычная RSS-новость пока не публикуется: %s; сегодня=%d/%d",
+                         block, posts_today(history), MAX_POSTS_PER_MOSCOW_DAY)
+            return None
+        if not routine_choices:
+            return None
+        chosen = max(routine_choices, key=lambda x: (x[0], x[1], x[2]))
+        mode = "обычная RSS-новость"
+    _, score, _, item = chosen
     age = NOW - datetime.fromisoformat(item["published"])
-    logging.info("ВЫБРАНО: %s | рейтинг=%d, возраст=%d мин, источник=%s, кандидатов=%d", 
-                 item["title"][:110], score, max(0, int(age.total_seconds()/60)),
-                 item.get("source", "unknown"), len(choices))
-    return item
+    logging.info("ВЫБРАНО [%s]: %s | рейтинг=%d, возраст=%d мин, источник=%s",
+                 mode, item["title"][:110], score,
+                 max(0, int(age.total_seconds()/60)), item.get("source", "unknown"))
+    return {**item, "type": "breaking_rss" if breaking_choices else "rss"}
 
 
 def candle_close_near(candles, target_unix, tolerance_seconds=240):
@@ -307,7 +380,13 @@ def classify_price_move(price, fifteen_min_price, hour_price):
 
 def fetch_market_signal(history):
     """Check real BTC/USD quotes on Coinbase Exchange; no LLM used until a true alert."""
-    if last_type_within(history, "market", MARKET_COOLDOWN):
+    # Older published market entries lack a direction: conservatively suppress duplicates
+    # until their original four-hour protection expires.
+    legacy_market = [x for x in history if x.get("type") == "market" and
+                     not x.get("direction") and
+                     timedelta(0) <= NOW - time_of(x) < MARKET_COOLDOWN]
+    if legacy_market:
+        logging.info("BTC: защитная пауза для старой публикации без направления")
         return None
     try:
         ticker_response = requests.get(COINBASE_BASE + "/ticker",
@@ -337,6 +416,18 @@ def fetch_market_signal(history):
         past60 = candle_close_near(candles, tick_time.timestamp() - 60*60)
         signal = classify_price_move(price, past15, past60)
         if not signal:
+            return None
+        # Never freeze a genuinely opposite BTC reversal behind a generic cooldown.
+        # Avoid re-announcing the same move every scheduled polling interval.
+        duplicate_shock = any(
+            ((x.get("type") == "market") or
+             (x.get("type") == "attempt" and x.get("event_type") == "market")) and
+            x.get("direction") == signal["direction"] and
+            timedelta(0) <= NOW - time_of(x) < MARKET_SAME_DIRECTION_DUPLICATE_WINDOW
+            for x in history
+        )
+        if duplicate_shock:
+            logging.info("BTC: повтор движения в том же направлении за 90 минут пропущен")
             return None
         direction_word = "снизился" if signal["direction"] == "down" else "вырос"
         signal.update({
@@ -568,10 +659,6 @@ def main():
         sys.exit("В GitHub Secrets отсутствует OPENAI_API_KEY и/или TELEGRAM_BOT_TOKEN")
 
     history = load_history()
-    # Avoid repeated paid image attempts during temporary Telegram/API failures.
-    if not args.dry_run and last_type_within(history, "attempt", timedelta(minutes=90)):
-        logging.info("Пауза 90 минут после неудачной попытки публикации")
-        return
     if not args.dry_run and posts_today(history) >= MAX_POSTS_PER_MOSCOW_DAY:
         logging.info("Лимит %s публикации за день достигнут, пропуск", MAX_POSTS_PER_MOSCOW_DAY)
         return
@@ -583,6 +670,19 @@ def main():
     if not news:
         logging.warning("Нет подходящих свежих новостей: ничего не публикуем")
         return
+    # A previous ambiguous send/failed image should not freeze DIFFERENT urgent news.
+    # It must, however, block repeated paid attempts for the same event.
+    recent_attempts = [x for x in history if x.get("type") == "attempt" and
+                       timedelta(0) <= NOW - time_of(x) < timedelta(minutes=90)]
+    if not args.dry_run and any(x.get("id") == news.get("id") or
+                                topic_similar(x.get("title", ""), news.get("title", ""))
+                                for x in recent_attempts):
+        logging.warning("Эта новость недавно уже пыталась публиковаться: повтор заблокирован")
+        return
+    if not args.dry_run and recent_attempts and news.get("type") == "rss":
+        logging.info("После сбоя предыдущего поста обычная RSS-новость отложена на 90 мин; "
+                     "BREAKING при этом не блокируется")
+        return
     message = render_market_post(news) if news.get("type") == "market" else generate_post(news, openai_key)
     if args.dry_run and args.text_only_test:
         print("=== ТЕСТ ТОЛЬКО ТЕКСТА: пост НЕ опубликован ===\n" + message)
@@ -591,7 +691,9 @@ def main():
     # Log an attempt BEFORE paid image generation. GitHub commits the state even on error.
     if not args.dry_run:
         history.append({"id": news["id"], "title": news["title"],
-                        "source": news["source"], "type": "attempt", "time": NOW.isoformat()})
+                        "source": news["source"], "type": "attempt",
+                        "event_type": news.get("type", "rss"),
+                        "direction": news.get("direction"), "time": NOW.isoformat()})
         save_history(history)
     # On error, do not publish text-only posts: each HypeCrypto post must have its own image.
     image_bytes = generate_image(news, message, openai_key)
@@ -606,7 +708,8 @@ def main():
 
     send_to_telegram(message, telegram_key, image_bytes)
     history[-1] = {"id": news["id"], "title": news["title"],
-                   "source": news["source"], "type": news.get("type", "rss"), "time": NOW.isoformat()}
+                   "source": news["source"], "type": news.get("type", "rss"),
+                   "direction": news.get("direction"), "time": NOW.isoformat()}
     save_history(history)
     logging.info("Пост опубликован: %s", news["title"])
 

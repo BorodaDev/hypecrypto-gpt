@@ -1,0 +1,109 @@
+name: HypeCrypto — диагностика новостей (без публикации)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Скачать код
+        uses: actions/checkout@v4
+      - name: Настроить Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Установить зависимости
+        run: pip install -r requirements.txt
+      - name: Проверить источники и фильтры без OpenAI и Telegram
+        shell: bash
+        run: |
+          python - <<'PY'
+          import calendar
+          from collections import Counter
+          from datetime import datetime, timedelta, timezone
+
+          import feedparser
+          import requests
+          import bot
+
+          now = datetime.now(timezone.utc)
+          print('=== HypeCrypto: безопасная диагностика ===', flush=True)
+          print('UTC:', now.isoformat(), flush=True)
+          print('Порог новости: возраст <=', bot.NEWS_MAX_AGE,
+                ', рейтинг >=', bot.NEWS_MIN_SCORE, flush=True)
+          print('Статистика показывает этапы отсева, а не только HTTP-доступность.', flush=True)
+
+          for publisher, (feed, expected_domain) in bot.SOURCES.items():
+              print('\n===', publisher, '===', flush=True)
+              try:
+                  r = requests.get(feed, headers={'User-Agent': bot.USER_AGENT}, timeout=18)
+                  print('HTTP:', r.status_code, 'Content-Type:', r.headers.get('Content-Type', '?'),
+                        'bytes:', len(r.content), flush=True)
+                  if r.status_code != 200:
+                      print('ПРОБЛЕМА: HTTP не 200; источник может блокировать GitHub.', flush=True)
+                      continue
+                  parsed = feedparser.parse(r.content)
+                  print('Элементов в RSS:', len(parsed.entries),
+                        'Ошибка формата:', str(parsed.bozo_exception)[:140] if parsed.bozo else 'нет', flush=True)
+                  if not parsed.entries:
+                      print('ПРОБЛЕМА: лента не содержит разобранных записей.', flush=True)
+                  reasons = Counter()
+                  previews = []
+                  for item in parsed.entries[:35]:
+                      stamp = item.get('published_parsed') or item.get('updated_parsed')
+                      if not stamp:
+                          reasons['нет даты'] += 1
+                          continue
+                      try:
+                          published = datetime.fromtimestamp(calendar.timegm(stamp), timezone.utc)
+                      except (TypeError, ValueError, OverflowError):
+                          reasons['невалидная дата'] += 1
+                          continue
+                      age = now - published
+                      if not (timedelta(minutes=-10) <= age <= bot.MAX_AGE):
+                          reasons['вне 3-часового окна (первый фильтр)'] += 1
+                          continue
+                      title = bot.clean_html(item.get('title', ''))[:220]
+                      summary = bot.clean_html(item.get('summary', ''))[:1200]
+                      link = bot.canonical_url(item.get('link', ''))
+                      if len(title) < 20:
+                          reasons['заголовок короче 20 символов'] += 1
+                          continue
+                      if len(summary) < 55:
+                          reasons['описание короче 55 символов'] += 1
+                          continue
+                      if not bot.trusted_url(link, expected_domain):
+                          reasons['домен ссылки не прошёл проверку'] += 1
+                          continue
+                      if age > bot.NEWS_MAX_AGE:
+                          reasons['возраст больше NEWS_MAX_AGE'] += 1
+                          continue
+                      score = bot.news_score({'title': title, 'summary': summary})
+                      if score < bot.NEWS_MIN_SCORE:
+                          reasons['низкий рейтинг важности'] += 1
+                          continue
+                      reasons['подходит для публикации'] += 1
+                      if len(previews) < 3:
+                          previews.append((score, int(age.total_seconds()/60), title[:115]))
+                  print('Причины отбора/отсева:', dict(reasons), flush=True)
+                  for score, age_minutes, title in previews:
+                      print(f'  Кандидат: {score} баллов, {age_minutes} мин назад: {title}', flush=True)
+              except (requests.RequestException, ValueError, KeyError) as err:
+                  print('ОШИБКА RSS:', type(err).__name__, str(err)[:160], flush=True)
+
+          try:
+              history = bot.load_history()
+              print('\n=== История ===', flush=True)
+              print('Записей в истории:', len(history), flush=True)
+              print('Публикаций сегодня (МСК):', bot.posts_today(history), flush=True)
+              print('Обычная публикация разрешена:', bot.can_publish_routine(history), flush=True)
+          except Exception as err:
+              print('ОШИБКА ИСТОРИИ:', type(err).__name__, str(err)[:150], flush=True)
+
+          print('\nГотово: это только диагностика, публикаций и запросов OpenAI не было.', flush=True)
+          PY

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""HypeCrypto v6.1.2: reject roundups and educational explainers before news scoring."""
+"""HypeCrypto v6.1.3: wider feeds, event-first scoring and cross-source checks."""
 
 import argparse
 import base64
@@ -27,6 +27,10 @@ SOURCES = {
     "CoinDesk": ("https://www.coindesk.com/arc/outboundfeeds/rss/", "coindesk.com"),
     "Cointelegraph": ("https://cointelegraph.com/rss", "cointelegraph.com"),
     "Decrypt": ("https://decrypt.co/feed", "decrypt.co"),
+    # RSS listing verified; feed can become unavailable and must fail safely.
+    "Cryptonews": ("https://cryptonews.com/news/feed/", "cryptonews.com"),
+    # Official US regulator press releases, ONLY if headline explicitly concerns crypto.
+    "SEC": ("https://www.sec.gov/news/pressreleases.rss", "sec.gov"),
 }
 POSTED_PATH = Path(__file__).parent / "data" / "posted.json"
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-6.1-terra")
@@ -35,7 +39,7 @@ IMAGE_QUALITY = os.getenv("IMAGE_QUALITY", "low")
 IMAGE_SIZE = "1024x1024"
 MAX_IMAGE_BYTES = 9_000_000  # Telegram photo upload limit is 10 MB
 CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@hypecrypto_ru")
-USER_AGENT = "HypeCryptoNewsBot/6.1.2 (+https://t.me/hypecrypto_ru)"
+USER_AGENT = "HypeCryptoNewsBot/6.1.3 (+https://t.me/hypecrypto_ru)"
 NOW = datetime.now(timezone.utc)
 MAX_AGE = timedelta(hours=12)  # Maximum RSS intake window; final age/importance gate below
 MOSCOW = ZoneInfo("Europe/Moscow")
@@ -134,6 +138,22 @@ def posts_today(history):
     return total
 
 
+# Headlines from a general-purpose regulator feed MUST reference a relevant
+# crypto asset or digital-asset category. Otherwise a generic SEC action could
+# get an artificial importance boost from the word 'SEC' alone.
+CRYPTO_TITLE_TERMS = (
+    "bitcoin", "btc", "ether", "ethereum", "cryptocurrency", "crypto asset",
+    "crypto assets", "digital asset", "digital assets", "stablecoin", "blockchain",
+    "tokenized", "tokenization", "defi", "virtual currency", "spot etf",
+    "биткоин", "криптовалют", "цифровые активы",
+)
+
+
+def crypto_focused_official_headline(title):
+    clean = normalized(title)
+    return any(matches_phrase(clean, t) for t in CRYPTO_TITLE_TERMS)
+
+
 def fetch_candidates():
     """Fetch RSS with transparent source-level diagnostics; return validated candidates."""
     news = []
@@ -166,6 +186,9 @@ def fetch_candidates():
                 title = clean_html(entry.get("title", ""))[:220]
                 summary = clean_html(entry.get("summary", ""))[:1200]
                 url = canonical_url(entry.get("link", ""))
+                if publisher == "SEC" and not crypto_focused_official_headline(title):
+                    stats["official_not_crypto_related"] += 1
+                    continue
                 if len(title) < 20:
                     stats["short_title"] += 1
                     continue
@@ -290,6 +313,57 @@ def is_educational_explainer(item):
             any(matches_phrase(title, phrase) for phrase in EXPLAINER_TITLE_PHRASES))
 
 
+# These are positive indicators for editorial ranking, NOT independent proof.
+# Give more weight to an actual event in the headline than the mere mention of
+# high-profile names in the description or background boilerplate.
+TITLE_EVENT_TERMS = (
+    "approved", "approves", "rejected", "rejects", "files", "filed",
+    "launched", "launches", "announces", "announced", "listed", "delisted",
+    "hacked", "breached", "exploited", "drained", "stolen", "stole",
+    "arrested", "charged", "sued", "settled", "fined", "banned",
+    "halted", "suspended", "shutdown", "outage", "resumed", "restored",
+    "plunged", "plunges", "crashed", "falls", "fell", "drops", "dropped",
+    "surged", "surges", "jumped", "jumps", "rallied", "recovered",
+    "raises", "raised", "acquired", "acquires", "collapses", "collapsed",
+    "voted", "passed", "confirmed", "rules", "ruled", "ruling",
+    "approval", "decision", "lawsuit", "exploit", "breach", "bankruptcy",
+    "hits", "hit", "breaks", "breakthrough", "slumps", "slips", "slides",
+    "spikes", "climbs", "grows", "rises", "sinks", "unlocks", "unlocked",
+    "cut", "cuts", "freezes", "froze", "seized", "seizes", "investigates",
+    "решил", "одобрил", "отклонил", "взлом", "упал", "вырос", "запустил",
+    "отключил", "арестовал", "подал иск", "оштрафовал", "ликвидировал",
+)
+
+# Like 'SEC could approve...', conditional forecasts are not confirmed actions.
+ROUTINE_UNCERTAIN_TITLES = (
+    "could", "might", "may", "will it", "predicts", "prediction",
+    "rumor", "rumour", "speculation", "possibly", "potentially",
+    "прогнозирует", "может ли", "слухи", "возможно",
+)
+
+
+def has_event_in_headline(item):
+    title = normalized(item.get("title", ""))
+    return any(matches_phrase(title, term) for term in TITLE_EVENT_TERMS)
+
+
+def editorial_rank_bonus(item, all_news):
+    """Small, explainable boost for headline specificity and repeated reporting.
+
+    Repeated headlines are a ranking hint, NEVER a claim of independent verification.
+    Source or summary alone can never create a breaking-news event.
+    """
+    title_only = news_score({"title": item["title"], "summary": ""})
+    title_bonus = min(3, title_only // 4)
+    event_bonus = 3 if has_event_in_headline(item) else 0
+    independent_sources = {other.get("source") for other in all_news
+                           if other is not item and other.get("source") != item.get("source")
+                           and topic_similar(item["title"], other.get("title", ""))}
+    corroboration_bonus = min(4, 2 * len(independent_sources))
+    primary_bonus = 2 if item.get("source") == "SEC" else 0
+    return title_bonus + event_bonus + corroboration_bonus + primary_bonus
+
+
 def news_score(item):
     """Simple, auditable editorial *heuristic*, not fact-checking or a newsworthiness guarantee."""
     title, summary = normalized(item["title"]), normalized(item["summary"])
@@ -382,6 +456,14 @@ def choose_news(news, history):
         if is_educational_explainer(item):
             stats["educational_explainer_no_recent_event"] += 1
             continue
+        # No publishable new event if the headline merely lists fashionable
+        # crypto keywords while the description is generic market commentary.
+        if any(matches_phrase(normalized(item["title"]), t) for t in ROUTINE_UNCERTAIN_TITLES):
+            stats["speculation_without_confirmed_event"] += 1
+            continue
+        if not has_event_in_headline(item):
+            stats["no_concrete_action_in_headline"] += 1
+            continue
         score = news_score(item)
         if score == -100:
             stats["advertorial_or_prediction"] += 1
@@ -390,7 +472,8 @@ def choose_news(news, history):
             stats["below_age_adjusted_score"] += 1
             continue
         age_hours = max(0.0, age.total_seconds() / 3600)
-        rank = score - age_hours * 1.5 + (3 if age <= timedelta(minutes=45) else 0)
+        bonus = editorial_rank_bonus(item, news)
+        rank = score + bonus - age_hours * 1.5 + (3 if age <= timedelta(minutes=45) else 0)
         candidate = (rank, score, -age.total_seconds(), item)
         if is_breaking_rss(item, score, age):
             breaking_choices.append(candidate)
@@ -414,8 +497,8 @@ def choose_news(news, history):
         mode = "обычная RSS-новость"
     _, score, _, item = chosen
     age = NOW - datetime.fromisoformat(item["published"])
-    logging.info("ВЫБРАНО [%s]: %s | рейтинг=%d, возраст=%d мин, источник=%s",
-                 mode, item["title"][:110], score,
+    logging.info("ВЫБРАНО [%s]: %s | базовый рейтинг=%d, бонус=%d, возраст=%d мин, источник=%s",
+                 mode, item["title"][:110], score, editorial_rank_bonus(item, news),
                  max(0, int(age.total_seconds()/60)), item.get("source", "unknown"))
     return {**item, "type": "breaking_rss" if breaking_choices else "rss"}
 

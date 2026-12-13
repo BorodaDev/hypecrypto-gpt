@@ -36,7 +36,7 @@ MAX_IMAGE_BYTES = 9_000_000  # Telegram photo upload limit is 10 MB
 CHANNEL = os.getenv("TELEGRAM_CHANNEL", "@hypecrypto_ru")
 USER_AGENT = "HypeCryptoNewsBot/5.0 (+https://t.me/hypecrypto_ru)"
 NOW = datetime.now(timezone.utc)
-MAX_AGE = timedelta(hours=3)
+MAX_AGE = timedelta(hours=12)
 MOSCOW = ZoneInfo("Europe/Moscow")
 MAX_POSTS_PER_MOSCOW_DAY = 3
 # Demonstration thresholds, not recommendations or predictive signals.
@@ -44,7 +44,7 @@ BTC_15M_MOVE_PCT = float(os.getenv("BTC_15M_MOVE_PCT", "2.0"))
 BTC_60M_MOVE_PCT = float(os.getenv("BTC_60M_MOVE_PCT", "3.5"))
 MARKET_COOLDOWN = timedelta(hours=4)
 NEWS_COOLDOWN = timedelta(hours=4)
-NEWS_MAX_AGE = timedelta(hours=3)
+NEWS_MAX_AGE = timedelta(hours=12)
 NEWS_MIN_SCORE = 5
 # Keep the final daily slot open for breaking news until 20:00 Moscow time.
 RESERVED_SLOT_RELEASE_HOUR = 20

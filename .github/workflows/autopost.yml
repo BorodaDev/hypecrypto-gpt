@@ -3,8 +3,8 @@ name: HypeCrypto — срочные новости и BTC
 on:
   # Poll every 5 minutes, 24/7. These are checks, NOT automatic publications.
   # GitHub can delay or drop scheduled runs; not suitable for guaranteed instant alerts.
-  schedule:
-    - cron: '2/5 * * * *'
+  #schedule:
+   # - cron: '2/5 * * * *'
   workflow_dispatch:
     inputs:
       dry_run:

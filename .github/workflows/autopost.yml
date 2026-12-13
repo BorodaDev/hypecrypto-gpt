@@ -1,4 +1,4 @@
-name: HypeCrypto — срочные новости и BTC
+name: HypeCrypto v6 — срочные новости и BTC
 
 on:
   # Poll every 5 minutes, 24/7. These are checks, NOT automatic publications.
@@ -29,15 +29,17 @@ jobs:
     timeout-minutes: 12
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           persist-credentials: true
       - name: Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Install dependencies
-        run: pip install -r requirements.txt
+      - name: Offline tests
+        run: |
+          python -m pip install -r requirements.txt
+          python -m unittest discover -s tests -v
       - name: Prepare or publish
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
@@ -60,7 +62,7 @@ jobs:
           fi
       - name: Save preview (manual dry run)
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run && !inputs.text_only_test }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: hypecrypto-preview
           path: preview/

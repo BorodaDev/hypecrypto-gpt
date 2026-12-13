@@ -53,10 +53,14 @@ class HypeCryptoPriorityTests(unittest.TestCase):
             self.assertEqual(bot.choose_news([urgent], history)['type'], 'breaking_rss')
 
     def test_three_posts_is_hard_cap_even_for_urgent(self):
-        urgent = self.story('Bitcoin ETF approved by SEC after emergency regulator decision', id='new')
-        history = [self.history(180, id='one'), self.history(100, id='two'), self.history(5, id='three')]
-        self.assertEqual(bot.posts_today(history), 3)
-        self.assertIsNone(bot.choose_news([urgent], history))
+        # Freeze the clock at noon Moscow time. Without this, a midnight run
+        # incorrectly expects posts from yesterday to count toward today.
+        fixed_now = datetime(2026, 12, 13, 9, 0, tzinfo=timezone.utc)
+        with patch.object(bot, 'NOW', fixed_now):
+            urgent = self.story('Bitcoin ETF approved by SEC after emergency regulator decision', id='new')
+            history = [self.history(180, id='one'), self.history(100, id='two'), self.history(5, id='three')]
+            self.assertEqual(bot.posts_today(history), 3)
+            self.assertIsNone(bot.choose_news([urgent], history))
 
     def test_routine_does_not_bypass_cooldown(self):
         routine = self.story('Bitcoin volatility grows during trading session', id='routine')

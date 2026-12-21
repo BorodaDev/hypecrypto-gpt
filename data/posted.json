@@ -142,6 +142,14 @@
       "type": "breaking_rss",
       "direction": null,
       "time": "2026-12-21T17:23:14.039684+00:00"
+    },
+    {
+      "id": "d90812f44a4e78f63296282c76b55c428a807e52d0b8c288aa5213c57ab14b84",
+      "title": "KuCoin’s bitcoin holdings fall 14% since EU ban as KCS drops 11% on Monday",
+      "source": "Cryptonews",
+      "type": "rss",
+      "direction": null,
+      "time": "2026-12-21T21:25:33.750361+00:00"
     }
   ]
 }

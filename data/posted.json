@@ -158,6 +158,14 @@
       "type": "rss",
       "direction": null,
       "time": "2026-12-22T00:23:47.619176+00:00"
+    },
+    {
+      "id": "btc-move-202612222109",
+      "title": "Bitcoin резко вырос за 60 минут",
+      "source": "Coinbase Exchange",
+      "type": "market",
+      "direction": "up",
+      "time": "2026-12-22T21:09:48.815165+00:00"
     }
   ]
 }

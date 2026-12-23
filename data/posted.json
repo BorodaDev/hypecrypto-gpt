@@ -166,6 +166,14 @@
       "type": "market",
       "direction": "up",
       "time": "2026-12-22T21:09:48.815165+00:00"
+    },
+    {
+      "id": "b78084b4bd062b555449c1eef88c4c3ab7e6ac193cc787571dbda6e3ee8bca05",
+      "title": "Bitcoin pares gains after rallying to $49K on Anthropic quantum review",
+      "source": "Cointelegraph",
+      "type": "rss",
+      "direction": null,
+      "time": "2026-12-23T09:44:46.822320+00:00"
     }
   ]
 }

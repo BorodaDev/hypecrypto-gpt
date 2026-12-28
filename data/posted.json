@@ -278,6 +278,14 @@
       "type": "breaking_rss",
       "direction": null,
       "time": "2026-12-28T21:16:02.388549+00:00"
+    },
+    {
+      "id": "0ee201088d46f7c27d4b3a70c9537be16c53be4cf6e9934c9fba193937fc8118",
+      "title": "Bitget Wallet denies breach after discovery of fake AI agent tools",
+      "source": "Cointelegraph",
+      "type": "rss",
+      "direction": null,
+      "time": "2026-12-28T23:48:18.695215+00:00"
     }
   ]
 }

@@ -286,6 +286,14 @@
       "type": "rss",
       "direction": null,
       "time": "2026-12-28T23:48:18.695215+00:00"
+    },
+    {
+      "id": "4709e60385275c7f655b3b54aa358f4ca81844412e57919331791cd74c87cbf0",
+      "title": "Coinbase hacker probed crypto exchanges for 19 months before attack",
+      "source": "Cointelegraph",
+      "type": "breaking_rss",
+      "direction": null,
+      "time": "2026-12-29T06:15:22.844112+00:00"
     }
   ]
 }

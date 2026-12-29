@@ -294,6 +294,14 @@
       "type": "breaking_rss",
       "direction": null,
       "time": "2026-12-29T06:15:22.844112+00:00"
+    },
+    {
+      "id": "38ca4a9e260cb04c7ac6bfac5c9c4f9cf9102e010280cc3d11f9dffc66258c8b",
+      "title": "CFTC Overstepped in Approving Stock Perps, Judge Rules, Halting Kalshi and Coinbase Bets",
+      "source": "Decrypt",
+      "type": "rss",
+      "direction": null,
+      "time": "2026-12-29T21:26:43.241882+00:00"
     }
   ]
 }
